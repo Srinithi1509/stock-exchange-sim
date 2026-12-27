@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -85,4 +86,29 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.Handler {
 		ctx := context.WithValue(r.Context(), userIDKey{}, userID)
 		next(w, r.WithContext(ctx))
 	})
+}
+
+// rateLimit refuses an order with 429 when the user sends too many per second.
+// If Redis is down we let the request through ("fail open"): a broken
+// limiter should not stop all trading.
+func (s *Server) rateLimit(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.opts.Limiter == nil {
+			next(w, r)
+			return
+		}
+		allowed, err := s.opts.Limiter.Allow(r.Context(), userIDFrom(r.Context()))
+		if err != nil {
+			slog.Warn("rate limiter unavailable, allowing request", "request_id", requestIDFrom(r.Context()), "err", err)
+			next(w, r)
+			return
+		}
+		if !allowed {
+			w.Header().Set("Retry-After", "1")
+			writeError(w, http.StatusTooManyRequests, "RATE_LIMITED",
+				fmt.Sprintf("too many orders: max %d per second", s.opts.RateLimitPerSec))
+			return
+		}
+		next(w, r)
+	}
 }

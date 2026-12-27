@@ -12,10 +12,16 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
+	"github.com/redis/go-redis/v9"
+
 	"github.com/Srinithi1509/stock-exchange-sim/internal/api"
 	"github.com/Srinithi1509/stock-exchange-sim/internal/auth"
 	"github.com/Srinithi1509/stock-exchange-sim/internal/config"
 	"github.com/Srinithi1509/stock-exchange-sim/internal/engine"
+	"github.com/Srinithi1509/stock-exchange-sim/internal/events"
+	"github.com/Srinithi1509/stock-exchange-sim/internal/ratelimit"
 	"github.com/Srinithi1509/stock-exchange-sim/internal/store"
 )
 
@@ -32,6 +38,9 @@ func main() {
 func run() error {
 	cfg, err := config.Load()
 	if err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	if err := cfg.RequireJWTSecret(); err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
 
@@ -53,16 +62,49 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	lastPrices, err := st.LastTradePrices(ctx)
+	if err != nil {
+		return err
+	}
 
-	// 2. Engine: one book per symbol. For now, events are only logged.
-	// Phase 3 will publish them to NATS for the ledger.
+	// 2. NATS JetStream: where trade/cancel events go (the ledger reads them).
+	nc, err := nats.Connect(cfg.NATSURL,
+		nats.Name("exchange"),
+		nats.RetryOnFailedConnect(true), // keep trying if NATS is not up yet
+		nats.MaxReconnects(-1),
+	)
+	if err != nil {
+		return fmt.Errorf("connect nats: %w", err)
+	}
+	defer nc.Close()
+	js, err := jetstream.New(nc)
+	if err != nil {
+		return fmt.Errorf("jetstream: %w", err)
+	}
+	if _, err := events.SetupStream(ctx, js, events.Default); err != nil {
+		return fmt.Errorf("setup stream: %w", err)
+	}
+	publisher := events.NewPublisher(js, events.Default, 10_000)
+	publishCtx, stopPublishing := context.WithCancel(context.Background())
+	defer stopPublishing()
+	go publisher.Run(publishCtx)
+
+	// 3. Redis: per-user rate limiting.
+	rdb := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr})
+	defer rdb.Close()
+
+	// 4. Engine: one book per symbol. Every event goes to the publisher.
 	symbolConfigs := make([]engine.SymbolConfig, 0, len(symbols))
 	for _, s := range symbols {
-		symbolConfigs = append(symbolConfigs, engine.SymbolConfig{Symbol: s.Symbol, LastPricePaise: s.ReferencePricePaise})
+		last := s.ReferencePricePaise
+		if p, ok := lastPrices[s.Symbol]; ok {
+			last = p // continue from the real last trade price
+		}
+		symbolConfigs = append(symbolConfigs, engine.SymbolConfig{Symbol: s.Symbol, LastPricePaise: last})
 	}
-	eng := engine.New(symbolConfigs, engine.Config{}, logEvent)
+	eng := engine.New(symbolConfigs, engine.Config{}, publisher.Handle)
 
-	// 3. Recovery: put orders that were waiting before a restart back in the books.
+	// Recovery: put orders that were waiting before a restart back in the books.
 	restored, err := restoreBooks(ctx, st, eng)
 	if err != nil {
 		return err
@@ -74,10 +116,21 @@ func run() error {
 	engineCtx, stopEngine := context.WithCancel(context.Background())
 	eng.Start(engineCtx)
 
-	// 4. HTTP server.
+	// 5. HTTP server.
 	server := api.New(st, eng, auth.NewTokens(cfg.JWTSecret, time.Hour), symbols, api.Options{
 		StartingBalancePaise: cfg.StartingBalancePaise,
 		MarketProtectionPct:  cfg.MarketProtectionPct,
+		RateLimitPerSec:      cfg.RateLimitPerSec,
+		Limiter:              ratelimit.New(rdb, cfg.RateLimitPerSec),
+		ReadyChecks: map[string]func(context.Context) error{
+			"redis": func(ctx context.Context) error { return rdb.Ping(ctx).Err() },
+			"nats": func(context.Context) error {
+				if !nc.IsConnected() {
+					return errors.New("not connected")
+				}
+				return nil
+			},
+		},
 	})
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
@@ -91,21 +144,22 @@ func run() error {
 		serverErr <- srv.ListenAndServe()
 	}()
 
-	// 5. Wait until the server fails or we get a stop signal.
+	// 6. Wait until the server fails or we get a stop signal.
+	var runErr error
 	select {
 	case err := <-serverErr:
 		if !errors.Is(err, http.ErrServerClosed) {
-			stopEngine()
-			eng.Wait()
-			return fmt.Errorf("http server: %w", err)
+			runErr = fmt.Errorf("http server: %w", err)
 		}
 	case <-ctx.Done():
 		slog.Info("shutdown signal received")
 	}
 
-	// 6. Graceful shutdown, in order:
-	//    stop taking new requests and finish running ones → stop engine
-	//    (it drains queued commands) → close DB pool (deferred above).
+	// 7. Graceful shutdown, in this order:
+	//    a. stop taking new requests, finish running ones
+	//    b. stop the engine (it handles commands already queued)
+	//    c. publish the remaining events to NATS (wait up to 10s)
+	//    d. close NATS, Redis and the DB pool (deferred above)
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
@@ -113,8 +167,18 @@ func run() error {
 	}
 	stopEngine()
 	eng.Wait()
+	publisher.Close() // safe now: the engine can no longer send events
+	select {
+	case <-publisher.Done():
+	case <-time.After(10 * time.Second):
+		slog.Error("timed out publishing remaining events", "pending", publisher.Pending())
+		stopPublishing()
+	}
+	if err := nc.Drain(); err != nil {
+		slog.Error("nats drain", "err", err)
+	}
 	slog.Info("shutdown complete")
-	return nil
+	return runErr
 }
 
 // restoreBooks loads every LIMIT order still OPEN/PARTIALLY_FILLED (oldest
@@ -136,16 +200,4 @@ func restoreBooks(ctx context.Context, st *store.Store, eng *engine.Engine) (int
 		}
 	}
 	return len(orders), nil
-}
-
-func logEvent(e engine.Event) {
-	switch e.Type {
-	case engine.EventTrade:
-		slog.Info("trade", "symbol", e.Symbol, "seq", e.Sequence,
-			"price_paise", e.Trade.PricePaise, "qty", e.Trade.Quantity,
-			"buy_order_id", e.Trade.BuyOrderID, "sell_order_id", e.Trade.SellOrderID)
-	case engine.EventOrderCancelled:
-		slog.Info("order cancelled", "symbol", e.Symbol, "seq", e.Sequence,
-			"order_id", e.Cancel.OrderID, "remaining", e.Cancel.Remaining, "reason", e.Cancel.Reason)
-	}
 }

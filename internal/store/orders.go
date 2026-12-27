@@ -168,6 +168,19 @@ func (s *Store) closeOrder(ctx context.Context, orderID, qty int64, status strin
 	}
 	defer tx.Rollback(ctx)
 
+	o, err := closeOrderTx(ctx, tx, orderID, qty, status)
+	if err != nil {
+		return Order{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Order{}, fmt.Errorf("commit: %w", err)
+	}
+	return o, nil
+}
+
+// closeOrderTx does the work of closeOrder inside a transaction the caller
+// owns (the ledger uses it inside its own transaction).
+func closeOrderTx(ctx context.Context, tx pgx.Tx, orderID, qty int64, status string) (Order, error) {
 	o, err := scanOrder(tx.QueryRow(ctx,
 		`SELECT `+orderColumns+` FROM orders WHERE id = $1 FOR UPDATE`, orderID))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -217,10 +230,6 @@ func (s *Store) closeOrder(ctx context.Context, orderID, qty int64, status strin
 	))
 	if err != nil {
 		return Order{}, fmt.Errorf("update order: %w", err)
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return Order{}, fmt.Errorf("commit: %w", err)
 	}
 	return o, nil
 }

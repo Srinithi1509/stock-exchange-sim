@@ -13,9 +13,18 @@ import (
 	"github.com/Srinithi1509/stock-exchange-sim/internal/store"
 )
 
+// RateLimiter decides if a user may place another order right now.
+// *ratelimit.Limiter implements it.
+type RateLimiter interface {
+	Allow(ctx context.Context, userID int64) (bool, error)
+}
+
 type Options struct {
 	StartingBalancePaise int64
 	MarketProtectionPct  int64
+	RateLimitPerSec      int64
+	Limiter              RateLimiter                                // nil = no rate limit (tests)
+	ReadyChecks          map[string]func(ctx context.Context) error // extra /readyz checks, e.g. "redis"
 }
 
 type Server struct {
@@ -50,10 +59,11 @@ func (s *Server) Handler() http.Handler {
 
 	// Logged-in users only
 	mux.Handle("GET /api/v1/me", s.requireAuth(s.me))
-	mux.Handle("POST /api/v1/orders", s.requireAuth(s.placeOrder))
+	mux.Handle("POST /api/v1/orders", s.requireAuth(s.rateLimit(s.placeOrder)))
 	mux.Handle("GET /api/v1/orders", s.requireAuth(s.listOrders))
 	mux.Handle("DELETE /api/v1/orders/{id}", s.requireAuth(s.cancelOrder))
 	mux.Handle("GET /api/v1/portfolio", s.requireAuth(s.portfolio))
+	mux.Handle("GET /api/v1/trades", s.requireAuth(s.listTrades))
 
 	return logRequests(mux)
 }
@@ -63,13 +73,19 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-// readyz: "can it do real work?" (database reachable)
+// readyz: "can it do real work?" (database and every extra check reachable)
 func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
 	if err := s.store.Ping(ctx); err != nil {
 		writeError(w, http.StatusServiceUnavailable, "NOT_READY", "database unreachable")
 		return
+	}
+	for name, check := range s.opts.ReadyChecks {
+		if err := check(ctx); err != nil {
+			writeError(w, http.StatusServiceUnavailable, "NOT_READY", name+" unreachable")
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 }

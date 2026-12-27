@@ -208,6 +208,26 @@ func (s *Server) listOrders(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"orders": orders, "limit": limit, "offset": offset})
 }
 
+// GET /api/v1/trades?limit=50&offset=0
+func (s *Server) listTrades(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit, err1 := intParam(q.Get("limit"), 50)
+	offset, err2 := intParam(q.Get("offset"), 0)
+	if err1 != nil || err2 != nil || limit < 1 || limit > 200 || offset < 0 {
+		writeError(w, http.StatusBadRequest, "INVALID_PAGINATION", "limit must be 1-200 and offset >= 0")
+		return
+	}
+	trades, err := s.store.ListTrades(r.Context(), userIDFrom(r.Context()), limit, offset)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	if trades == nil {
+		trades = []store.UserTrade{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"trades": trades, "limit": limit, "offset": offset})
+}
+
 // intParam parses a query value, returning def when it is empty.
 func intParam(v string, def int) (int, error) {
 	if v == "" {

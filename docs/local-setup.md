@@ -1,10 +1,10 @@
 # Local setup
 
-## 1. Start PostgreSQL (in Docker)
+## 1. Start PostgreSQL, NATS and Redis (in Docker)
 
 ```
 docker compose up -d        # start in the background
-docker compose ps           # STATUS should say "healthy"
+docker compose ps           # all 3 should say "healthy"
 docker compose logs postgres
 docker compose down         # stop (your data is kept in the "pgdata" volume)
 docker compose down -v      # stop AND delete all data (fresh start)
@@ -40,13 +40,20 @@ SELECT id, symbol, side, price_paise, quantity, status FROM orders ORDER BY id D
 | User     | exchange    |
 | Password | exchange    |
 
-## 3. Run the exchange
+## 3. Run the exchange and the ledger (two terminals)
 
 ```
 copy .env.example .env      # first time only; then put a long random JWT_SECRET in .env
-go run ./cmd/exchange
+go run ./cmd/exchange       # terminal 1: HTTP API + matching engine
+go run ./cmd/ledger         # terminal 2: settles trades (moves money and shares)
 ```
-On start it runs the migrations (creates tables), rebuilds the order books, and listens on http://localhost:8080. Press Ctrl+C to stop it gracefully.
+The exchange runs the migrations, rebuilds the order books, and listens on http://localhost:8080. Press Ctrl+C in each terminal to stop it gracefully.
+
+You can stop the ledger at any time. Trades keep happening, and their events wait in NATS. When you start the ledger again, it settles everything it missed.
+
+**Look inside NATS and Redis:**
+- NATS monitoring page: http://localhost:8222/jsz?streams=true&consumers=true (shows messages in the `EXCHANGE` stream and how many the `ledger` consumer has not acked yet)
+- Redis: `docker compose exec redis redis-cli` then `KEYS ratelimit:*`
 
 ## 4. Try the API (Postman or curl)
 
@@ -58,6 +65,8 @@ On start it runs the migrations (creates tables), rebuilds the order books, and 
 6. `GET /api/v1/portfolio` now shows 3500000 paise (₹35,000) blocked
 7. `DELETE /api/v1/orders/1` releases the blocked money
 8. `GET /api/v1/orderbook/TCS` shows the live book
+9. After a match, `GET /api/v1/trades` and `GET /api/v1/portfolio` show the settled trade (the ledger must be running)
+10. More than 10 orders in one second gives `429 RATE_LIMITED`
 
 **To test SELL orders**, give yourself shares in psql first (new users own no shares):
 ```sql
@@ -67,6 +76,7 @@ INSERT INTO holdings (user_id, symbol, available_qty) VALUES (1, 'TCS', 100);
 ## 5. Run tests
 
 ```
-docker compose up -d                 # API tests need PostgreSQL
-go test -race ./...
+docker compose up -d                 # DB/NATS/Redis tests need these running
+go test -race ./...                  # includes the invariant test (~40s)
+go test -short ./...                 # skips the slow invariant test
 ```

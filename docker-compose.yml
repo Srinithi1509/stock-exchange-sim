@@ -17,5 +17,33 @@ services:
       timeout: 3s
       retries: 15
 
+  # NATS = message broker. "-js" turns on JetStream, which stores messages on
+  # disk so the ledger never loses a trade event, even if it is offline.
+  nats:
+    image: nats:2.11-alpine
+    command: ["-js", "-sd", "/data", "-m", "8222"]   # JetStream, storage dir, monitoring port
+    ports:
+      - "4222:4222"                # clients connect here
+      - "8222:8222"                # monitoring web page: http://localhost:8222
+    volumes:
+      - natsdata:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8222/healthz"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  # Redis = fast in-memory key/value store. Used for per-user rate limiting.
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
 volumes:
   pgdata:
+  natsdata:
