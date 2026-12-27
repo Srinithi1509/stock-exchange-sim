@@ -29,11 +29,20 @@ import (
 const startingBalance = 100_000_000 // ₹10,00,000 in paise
 
 type testEnv struct {
-	url  string        // base URL of the test HTTP server
-	pool *pgxpool.Pool // direct DB access for setup and checks
+	url        string        // base URL of the test HTTP server
+	pool       *pgxpool.Pool // direct DB access for setup and checks
+	st         *store.Store
+	eng        *engine.Engine
+	stopEngine func() // safe to call more than once
 }
 
 func newTestEnv(t *testing.T) *testEnv {
+	t.Helper()
+	return newTestEnvWith(t, func(engine.Event) {})
+}
+
+// newTestEnvWith lets a test choose what happens with engine events.
+func newTestEnvWith(t *testing.T, onEvent func(engine.Event)) *testEnv {
 	t.Helper()
 	dbURL := os.Getenv("TEST_DATABASE_URL")
 	if dbURL == "" {
@@ -70,10 +79,12 @@ func newTestEnv(t *testing.T) *testEnv {
 	for _, s := range symbols {
 		cfgs = append(cfgs, engine.SymbolConfig{Symbol: s.Symbol, LastPricePaise: s.ReferencePricePaise})
 	}
-	eng := engine.New(cfgs, engine.Config{}, func(engine.Event) {})
-	engCtx, stopEngine := context.WithCancel(ctx)
+	eng := engine.New(cfgs, engine.Config{}, onEvent)
+	engCtx, cancelEngine := context.WithCancel(ctx)
 	eng.Start(engCtx)
-	t.Cleanup(func() { stopEngine(); eng.Wait() })
+	var once sync.Once
+	stopEngine := func() { once.Do(func() { cancelEngine(); eng.Wait() }) }
+	t.Cleanup(stopEngine)
 
 	tokens := auth.NewTokens("test-secret-test-secret-test-secret!", time.Hour)
 	srv := httptest.NewServer(New(st, eng, tokens, symbols, Options{
@@ -82,7 +93,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	}).Handler())
 	t.Cleanup(srv.Close)
 
-	return &testEnv{url: srv.URL + "/api/v1", pool: pool}
+	return &testEnv{url: srv.URL + "/api/v1", pool: pool, st: st, eng: eng, stopEngine: stopEngine}
 }
 
 // call sends a JSON request and decodes the JSON response into out (if not nil).
