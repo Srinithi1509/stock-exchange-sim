@@ -1,0 +1,1 @@
+DELETE FROM symbols WHERE symbol IN ('TCS', 'INFY', 'RELIANCE', 'HDFCBANK', 'ITC');
