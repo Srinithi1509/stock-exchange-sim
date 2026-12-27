@@ -55,6 +55,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
+	lockTestDB(t, pool)
 	// Start every test from empty tables (symbols stay).
 	_, err = pool.Exec(ctx, `TRUNCATE users, accounts, holdings, orders, trades, processed_events RESTART IDENTITY CASCADE`)
 	if err != nil {
@@ -400,4 +401,23 @@ func TestOrderBookAndSymbols(t *testing.T) {
 	if len(syms.Symbols) != 5 {
 		t.Errorf("symbols = %d, want 5", len(syms.Symbols))
 	}
+}
+
+// lockTestDB takes a PostgreSQL advisory lock for the whole test. Test
+// packages run in parallel and share one test database; the lock makes
+// them take turns so one test never wipes another test's data.
+func lockTestDB(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	ctx := context.Background()
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(424242)`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = conn.Exec(ctx, `SELECT pg_advisory_unlock(424242)`)
+		conn.Release()
+	})
 }
