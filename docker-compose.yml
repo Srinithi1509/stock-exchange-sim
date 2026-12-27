@@ -1,0 +1,21 @@
+# Local services for development. Start:  docker compose up -d
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: exchange      # local dev only, not a real secret
+      POSTGRES_PASSWORD: exchange
+      POSTGRES_DB: exchange        # main database (a test DB is created by the init script)
+    ports:
+      - "5432:5432"                # laptop port : container port
+    volumes:
+      - pgdata:/var/lib/postgresql/data                  # keeps data when the container restarts
+      - ./deploy/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U exchange"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  pgdata:
