@@ -253,6 +253,40 @@ func TestSettleTradeAveragePrice(t *testing.T) {
 	}
 }
 
+func TestRecentTradesNewestFirst(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	buyer, seller := newUser(t, s, "b@x.com"), newUser(t, s, "s@x.com")
+	giveShares(t, s, seller, "TCS", 10, 0)
+	buy := place(t, s, NewOrder{UserID: buyer, Symbol: "TCS", Side: SideBuy, Type: TypeLimit, PricePaise: 350000, Quantity: 10})
+	sell := place(t, s, NewOrder{UserID: seller, Symbol: "TCS", Side: SideSell, Type: TypeLimit, PricePaise: 350000, Quantity: 10})
+
+	// Two fills, one second apart: 4 shares, then 6 shares.
+	start := time.Now()
+	for i, f := range []Fill{{EventID: "evt_1", Quantity: 4}, {EventID: "evt_2", Quantity: 6}} {
+		f.Symbol, f.PricePaise = "TCS", 350000
+		f.BuyOrderID, f.SellOrderID, f.BuyerID, f.SellerID = buy.ID, sell.ID, buyer, seller
+		f.ExecutedAt = start.Add(time.Duration(i) * time.Second)
+		if _, err := s.SettleTrade(ctx, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	trades, err := s.RecentTrades(ctx, "TCS", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(trades) != 2 || trades[0].Quantity != 6 || trades[1].Quantity != 4 || trades[0].PricePaise != 350000 {
+		t.Errorf("trades = %+v, want the 6 (newest) then the 4", trades)
+	}
+	if trades, _ := s.RecentTrades(ctx, "TCS", 1); len(trades) != 1 || trades[0].Quantity != 6 {
+		t.Errorf("limit 1: %+v, want only the newest", trades)
+	}
+	if trades, _ := s.RecentTrades(ctx, "INFY", 10); len(trades) != 0 {
+		t.Errorf("INFY: %+v, want none", trades)
+	}
+}
+
 // lockTestDB takes a PostgreSQL advisory lock for the whole test. Test
 // packages run in parallel and share one test database; the lock makes
 // them take turns so one test never wipes another test's data.

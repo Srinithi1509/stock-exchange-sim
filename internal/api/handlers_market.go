@@ -51,6 +51,28 @@ func (s *Server) orderBook(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, snap)
 }
 
+// GET /api/v1/symbols/{symbol}/trades?limit=100
+// The latest trades of one symbol, newest first, for everyone (no user
+// IDs). The UI draws its price chart from these.
+func (s *Server) marketTrades(w http.ResponseWriter, r *http.Request) {
+	sym, ok := s.bySym[r.PathValue("symbol")]
+	if !ok {
+		writeError(w, http.StatusNotFound, "UNKNOWN_SYMBOL", "unknown symbol")
+		return
+	}
+	limit, err := intParam(r.URL.Query().Get("limit"), 100)
+	if err != nil || limit < 1 || limit > 200 {
+		writeError(w, http.StatusBadRequest, "INVALID_PAGINATION", "limit must be 1-200")
+		return
+	}
+	trades, err := s.store.RecentTrades(r.Context(), sym.Symbol, limit)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"trades": trades})
+}
+
 // GET /api/v1/portfolio
 func (s *Server) portfolio(w http.ResponseWriter, r *http.Request) {
 	p, err := s.store.Portfolio(r.Context(), userIDFrom(r.Context()))

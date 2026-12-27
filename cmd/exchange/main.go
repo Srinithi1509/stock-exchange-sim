@@ -23,6 +23,7 @@ import (
 	"github.com/Srinithi1509/stock-exchange-sim/internal/events"
 	"github.com/Srinithi1509/stock-exchange-sim/internal/ratelimit"
 	"github.com/Srinithi1509/stock-exchange-sim/internal/store"
+	"github.com/Srinithi1509/stock-exchange-sim/internal/ws"
 )
 
 func main() {
@@ -95,12 +96,14 @@ func run() error {
 
 	// 4. Engine: one book per symbol. Every event goes to the publisher.
 	symbolConfigs := make([]engine.SymbolConfig, 0, len(symbols))
+	symbolNames := make([]string, 0, len(symbols))
 	for _, s := range symbols {
 		last := s.ReferencePricePaise
 		if p, ok := lastPrices[s.Symbol]; ok {
 			last = p // continue from the real last trade price
 		}
 		symbolConfigs = append(symbolConfigs, engine.SymbolConfig{Symbol: s.Symbol, LastPricePaise: last})
+		symbolNames = append(symbolNames, s.Symbol)
 	}
 	eng := engine.New(symbolConfigs, engine.Config{}, publisher.Handle)
 
@@ -111,16 +114,37 @@ func run() error {
 	}
 	slog.Info("order books restored", "orders", restored)
 
+	// 5. Live feed for browsers, in two parts:
+	//    - the WebSocket hub: NATS → browsers (GET /ws)
+	//    - the book publisher: engine → NATS ("exchange.book.TCS")
+	//    The hub subscribes first, so it already hears the very first books.
+	hub := ws.NewHub(symbolNames)
+	hubCtx, stopHub := context.WithCancel(context.Background())
+	defer stopHub()
+	go hub.Run(hubCtx)
+	if err := hub.SubscribeNATS(nc, events.Default); err != nil {
+		return err
+	}
+
 	// The engine gets its own context: we stop it only AFTER the HTTP server
 	// has stopped, so no request can send to a stopped engine.
 	engineCtx, stopEngine := context.WithCancel(context.Background())
 	eng.Start(engineCtx)
 
-	// 5. HTTP server.
+	booksCtx, stopBooks := context.WithCancel(context.Background())
+	defer stopBooks()
+	booksDone := make(chan struct{})
+	go func() {
+		defer close(booksDone)
+		events.RunBookPublisher(booksCtx, nc, events.Default, eng, symbolNames, 200*time.Millisecond)
+	}()
+
+	// 6. HTTP server.
 	server := api.New(st, eng, auth.NewTokens(cfg.JWTSecret, time.Hour), symbols, api.Options{
 		StartingBalancePaise: cfg.StartingBalancePaise,
 		MarketProtectionPct:  cfg.MarketProtectionPct,
 		RateLimitPerSec:      cfg.RateLimitPerSec,
+		LiveFeed:             hub,
 		Limiter:              ratelimit.New(rdb, cfg.RateLimitPerSec),
 		ReadyChecks: map[string]func(context.Context) error{
 			"redis": func(ctx context.Context) error { return rdb.Ping(ctx).Err() },
@@ -144,7 +168,7 @@ func run() error {
 		serverErr <- srv.ListenAndServe()
 	}()
 
-	// 6. Wait until the server fails or we get a stop signal.
+	// 7. Wait until the server fails or we get a stop signal.
 	var runErr error
 	select {
 	case err := <-serverErr:
@@ -155,16 +179,23 @@ func run() error {
 		slog.Info("shutdown signal received")
 	}
 
-	// 7. Graceful shutdown, in this order:
+	// 8. Graceful shutdown, in this order:
 	//    a. stop taking new requests, finish running ones
-	//    b. stop the engine (it handles commands already queued)
-	//    c. publish the remaining events to NATS (wait up to 10s)
-	//    d. close NATS, Redis and the DB pool (deferred above)
+	//    b. stop the book publisher, then close every browser's WebSocket
+	//       ("going away"). srv.Shutdown does not wait for WebSockets, so
+	//       the hub does this itself.
+	//    c. stop the engine (it handles commands already queued)
+	//    d. publish the remaining events to NATS (wait up to 10s)
+	//    e. close NATS, Redis and the DB pool (deferred above)
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		slog.Error("http shutdown", "err", err)
 	}
+	stopBooks()
+	<-booksDone
+	stopHub()
+	hub.Wait()
 	stopEngine()
 	eng.Wait()
 	publisher.Close() // safe now: the engine can no longer send events

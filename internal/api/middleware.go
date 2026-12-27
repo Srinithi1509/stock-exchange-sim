@@ -41,6 +41,11 @@ func (r *statusRecorder) WriteHeader(code int) {
 	r.ResponseWriter.WriteHeader(code)
 }
 
+// Unwrap gives access to the real ResponseWriter. The WebSocket library
+// (and http.ResponseController) use it to find Hijack, which lets them take
+// over the TCP connection. Without it, GET /ws fails with 501.
+func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
+
 // logRequests gives every request an ID and logs one line when it finishes.
 func logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

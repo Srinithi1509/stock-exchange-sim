@@ -246,6 +246,38 @@ func (s *Store) ListTrades(ctx context.Context, userID int64, limit, offset int)
 	return trades, nil
 }
 
+// MarketTrade is a trade as anyone may see it: no user or order IDs.
+type MarketTrade struct {
+	ID         int64     `json:"id"`
+	PricePaise int64     `json:"price_paise"`
+	Quantity   int64     `json:"quantity"`
+	ExecutedAt time.Time `json:"executed_at"`
+}
+
+// RecentTrades returns the latest trades of one symbol, newest first
+// (uses the trades_symbol_idx index).
+func (s *Store) RecentTrades(ctx context.Context, symbol string, limit int) ([]MarketTrade, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, price_paise, quantity, executed_at
+		 FROM trades
+		 WHERE symbol = $1
+		 ORDER BY executed_at DESC, id DESC
+		 LIMIT $2`,
+		symbol, limit)
+	if err != nil {
+		return nil, fmt.Errorf("recent trades: %w", err)
+	}
+	trades, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (MarketTrade, error) {
+		var t MarketTrade
+		err := row.Scan(&t.ID, &t.PricePaise, &t.Quantity, &t.ExecutedAt)
+		return t, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("scan recent trades: %w", err)
+	}
+	return trades, nil
+}
+
 // LastTradePrices returns the latest trade price per symbol, so the engine
 // starts from the real last price after a restart.
 func (s *Store) LastTradePrices(ctx context.Context) (map[string]int64, error) {

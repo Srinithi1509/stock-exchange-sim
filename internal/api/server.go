@@ -25,6 +25,7 @@ type Options struct {
 	RateLimitPerSec      int64
 	Limiter              RateLimiter                                // nil = no rate limit (tests)
 	ReadyChecks          map[string]func(ctx context.Context) error // extra /readyz checks, e.g. "redis"
+	LiveFeed             http.Handler                               // GET /ws WebSocket feed (nil = none)
 }
 
 type Server struct {
@@ -55,7 +56,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/auth/signup", s.signup)
 	mux.HandleFunc("POST /api/v1/auth/login", s.login)
 	mux.HandleFunc("GET /api/v1/symbols", s.listSymbols)
+	mux.HandleFunc("GET /api/v1/symbols/{symbol}/trades", s.marketTrades)
 	mux.HandleFunc("GET /api/v1/orderbook/{symbol}", s.orderBook)
+	if s.opts.LiveFeed != nil {
+		mux.Handle("GET /ws", s.opts.LiveFeed)
+	}
 
 	// Logged-in users only
 	mux.Handle("GET /api/v1/me", s.requireAuth(s.me))
