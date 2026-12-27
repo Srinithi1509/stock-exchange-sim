@@ -17,6 +17,9 @@ type Config struct {
 	JWTSecret            string
 	StartingBalancePaise int64
 	MarketProtectionPct  int64
+	NATSURL              string
+	RedisAddr            string
+	RateLimitPerSec      int64
 }
 
 // Load reads the config. It fails if a required value is missing or bad.
@@ -29,6 +32,8 @@ func Load() (Config, error) {
 		HTTPAddr:    getEnv("HTTP_ADDR", ":8080"),
 		DatabaseURL: os.Getenv("DATABASE_URL"),
 		JWTSecret:   os.Getenv("JWT_SECRET"),
+		NATSURL:     getEnv("NATS_URL", "nats://localhost:4222"),
+		RedisAddr:   getEnv("REDIS_ADDR", "localhost:6379"),
 	}
 	var err error
 	if cfg.StartingBalancePaise, err = getInt("STARTING_BALANCE_PAISE", 100_000_000); err != nil { // ₹10,00,000
@@ -37,17 +42,29 @@ func Load() (Config, error) {
 	if cfg.MarketProtectionPct, err = getInt("MARKET_PROTECTION_PCT", 5); err != nil {
 		return Config{}, err
 	}
+	if cfg.RateLimitPerSec, err = getInt("RATE_LIMIT_PER_SEC", 10); err != nil {
+		return Config{}, err
+	}
 
 	if cfg.DatabaseURL == "" {
 		return Config{}, errors.New("DATABASE_URL is required")
 	}
-	if len(cfg.JWTSecret) < 32 {
-		return Config{}, errors.New("JWT_SECRET must be at least 32 characters")
-	}
 	if cfg.MarketProtectionPct <= 0 || cfg.MarketProtectionPct >= 100 {
 		return Config{}, errors.New("MARKET_PROTECTION_PCT must be between 1 and 99")
 	}
+	if cfg.RateLimitPerSec <= 0 {
+		return Config{}, errors.New("RATE_LIMIT_PER_SEC must be > 0")
+	}
 	return cfg, nil
+}
+
+// RequireJWTSecret checks the JWT secret. Only the exchange needs it
+// (the ledger never handles logins), so it is not part of Load.
+func (c Config) RequireJWTSecret() error {
+	if len(c.JWTSecret) < 32 {
+		return errors.New("JWT_SECRET must be at least 32 characters")
+	}
+	return nil
 }
 
 func getEnv(key, def string) string {

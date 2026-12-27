@@ -34,6 +34,9 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
+	if err := cfg.RequireJWTSecret(); err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
 
 	// ctx is cancelled when you press Ctrl+C (SIGINT) or Docker stops us (SIGTERM).
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

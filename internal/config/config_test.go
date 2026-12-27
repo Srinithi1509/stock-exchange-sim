@@ -12,6 +12,7 @@ func TestLoad(t *testing.T) {
 	t.Setenv("JWT_SECRET", "0123456789abcdef0123456789abcdef")
 	t.Setenv("MARKET_PROTECTION_PCT", "")
 	t.Setenv("STARTING_BALANCE_PAISE", "")
+	t.Setenv("RATE_LIMIT_PER_SEC", "")
 
 	cfg, err := Load()
 	if err != nil {
@@ -25,8 +26,14 @@ func TestLoad(t *testing.T) {
 func TestLoadRejectsShortSecret(t *testing.T) {
 	t.Chdir(t.TempDir())
 	t.Setenv("DATABASE_URL", "postgres://x")
+	t.Setenv("MARKET_PROTECTION_PCT", "")
+	t.Setenv("RATE_LIMIT_PER_SEC", "")
 	t.Setenv("JWT_SECRET", "too-short")
-	if _, err := Load(); err == nil {
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.RequireJWTSecret(); err == nil {
 		t.Error("expected an error for a short JWT_SECRET")
 	}
 }
