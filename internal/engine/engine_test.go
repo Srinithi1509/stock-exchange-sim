@@ -87,10 +87,14 @@ func TestEngineCancel(t *testing.T) {
 	if err := e.Place(ctx, "INFY", limit(1, 1, Buy, 19900, 5)); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.Cancel(ctx, "INFY", 1); err != nil {
+	c, err := e.Cancel(ctx, "INFY", 1)
+	if err != nil {
 		t.Fatalf("first cancel: %v", err)
 	}
-	if err := e.Cancel(ctx, "INFY", 1); !errors.Is(err, ErrOrderNotFound) {
+	if c.OrderID != 1 || c.Remaining != 5 {
+		t.Errorf("cancel = %+v, want order 1 with 5 remaining", c)
+	}
+	if _, err := e.Cancel(ctx, "INFY", 1); !errors.Is(err, ErrOrderNotFound) {
 		t.Errorf("second cancel: err = %v, want ErrOrderNotFound", err)
 	}
 

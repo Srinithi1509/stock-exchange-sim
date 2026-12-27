@@ -15,7 +15,12 @@ type placeCmd struct {
 
 type cancelCmd struct {
 	orderID int64
-	reply   chan error // buffered (size 1) so the worker never blocks on reply
+	reply   chan cancelReply // buffered (size 1) so the worker never blocks on reply
+}
+
+type cancelReply struct {
+	cancel Cancel
+	err    error
 }
 
 type snapshotCmd struct {
@@ -83,7 +88,7 @@ func (w *worker) handle(cmd command) {
 		if err == nil {
 			w.emit(Event{Type: EventOrderCancelled, Cancel: &cancel})
 		}
-		c.reply <- err
+		c.reply <- cancelReply{cancel: cancel, err: err}
 
 	case snapshotCmd:
 		c.reply <- w.book.Snapshot(c.depth)
