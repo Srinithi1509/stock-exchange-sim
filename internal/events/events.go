@@ -1,5 +1,5 @@
 // Package events sends engine events to NATS JetStream and defines their
-// JSON format. The ledger (and later the WebSocket feed) reads them.
+// JSON format. The ledger and the WebSocket feed read them.
 //
 // JetStream stores every message on disk in a "stream". A reader (consumer)
 // must ACK each message; if it crashes before acking, JetStream delivers the
@@ -28,21 +28,32 @@ type Names struct {
 
 var Default = Names{Stream: "EXCHANGE", SubjectPrefix: "exchange", Consumer: "ledger"}
 
+// Subjects (NATS "addresses"), e.g. "exchange.trades.TCS".
+// Pass "*" as the symbol to get a pattern that matches every symbol.
+func (n Names) TradeSubject(symbol string) string { return n.SubjectPrefix + ".trades." + symbol }
+func (n Names) OrderSubject(symbol string) string { return n.SubjectPrefix + ".orders." + symbol }
+func (n Names) BookSubject(symbol string) string  { return n.SubjectPrefix + ".book." + symbol }
+
 func (n Names) subject(e Event) string {
 	if e.Type == string(engine.EventTrade) {
-		return n.SubjectPrefix + ".trades." + e.Symbol
+		return n.TradeSubject(e.Symbol)
 	}
-	return n.SubjectPrefix + ".orders." + e.Symbol
+	return n.OrderSubject(e.Symbol)
 }
 
 // SetupStream creates the stream if it does not exist (safe to call every start).
+//
+// The stream stores ONLY trades and order events. Book updates
+// ("exchange.book.TCS") are left out on purpose: an old book picture is
+// useless, so storing them would only fill the disk (and the ledger would
+// receive them).
 func SetupStream(ctx context.Context, js jetstream.JetStream, n Names) (jetstream.Stream, error) {
 	return js.CreateOrUpdateStream(ctx, jetstream.StreamConfig{
 		Name:       n.Stream,
-		Subjects:   []string{n.SubjectPrefix + ".>"}, // ">" = everything below this prefix
-		Storage:    jetstream.FileStorage,            // survives NATS restarts
-		MaxAge:     7 * 24 * time.Hour,               // keep a week of history
-		Duplicates: 2 * time.Minute,                  // drop re-sent messages with the same ID
+		Subjects:   []string{n.TradeSubject(">"), n.OrderSubject(">")}, // ">" = any symbol
+		Storage:    jetstream.FileStorage,                              // survives NATS restarts
+		MaxAge:     7 * 24 * time.Hour,                                 // keep a week of history
+		Duplicates: 2 * time.Minute,                                    // drop re-sent messages with the same ID
 	})
 }
 
