@@ -87,19 +87,20 @@ func (e *Engine) Place(ctx context.Context, symbol string, o Order) error {
 	return e.send(ctx, symbol, placeCmd{order: o})
 }
 
-// Cancel removes a resting order and waits for the answer.
+// Cancel removes a resting order and waits for the answer. The returned
+// Cancel says how much quantity was still unfilled (so funds can be released).
 // It returns ErrOrderNotFound if the order is not in the book
 // (for example, it was already filled).
-func (e *Engine) Cancel(ctx context.Context, symbol string, orderID int64) error {
-	reply := make(chan error, 1)
+func (e *Engine) Cancel(ctx context.Context, symbol string, orderID int64) (Cancel, error) {
+	reply := make(chan cancelReply, 1)
 	if err := e.send(ctx, symbol, cancelCmd{orderID: orderID, reply: reply}); err != nil {
-		return err
+		return Cancel{}, err
 	}
 	select {
-	case err := <-reply:
-		return err
+	case r := <-reply:
+		return r.cancel, r.err
 	case <-ctx.Done():
-		return ctx.Err()
+		return Cancel{}, ctx.Err()
 	}
 }
 
