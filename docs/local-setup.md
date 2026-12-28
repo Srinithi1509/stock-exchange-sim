@@ -55,7 +55,21 @@ You can stop the ledger at any time. Trades keep happening, and their events wai
 - NATS monitoring page: http://localhost:8222/jsz?streams=true&consumers=true (shows messages in the `EXCHANGE` stream and how many the `ledger` consumer has not acked yet)
 - Redis: `docker compose exec redis redis-cli` then `KEYS ratelimit:*`
 
-## 4. Try the API (Postman or curl)
+## 4. Open the trading UI (Vue)
+
+Needs Node.js 20.19+ or 22.12+ (`node --version`). With the exchange and the ledger running:
+```
+cd web
+npm install        # first time only
+npm run dev        # dev server on http://localhost:5173
+```
+Open http://localhost:5173, create an account and trade.
+
+- Vite forwards `/api` and `/ws` to the exchange on :8080 (see `web/vite.config.js`). The browser sees one origin, so no CORS setup is needed.
+- **Buyer and seller in two tabs:** every tab has its own login (the token is in `sessionStorage`), so you can be two users in two tabs. New users own no shares: give the seller some with the SQL in section 5 first.
+- The live feed is a WebSocket: `ws://localhost:8080/ws?symbols=TCS,INFY`. It sends `BOOK_UPDATE` (top 10 levels, at most 5 times per second) and `TRADE` (every trade, at once, without user IDs). If the exchange restarts, the page reconnects by itself.
+
+## 5. Try the API (Postman or curl)
 
 1. `POST /api/v1/auth/signup` with body `{"email":"asha@example.com","password":"secret123","name":"Asha"}`
 2. `POST /api/v1/auth/login` with body `{"email":"asha@example.com","password":"secret123"}` and copy `token` from the response
@@ -73,10 +87,11 @@ You can stop the ledger at any time. Trades keep happening, and their events wai
 INSERT INTO holdings (user_id, symbol, available_qty) VALUES (1, 'TCS', 100);
 ```
 
-## 5. Run tests
+## 6. Run tests
 
 ```
 docker compose up -d                 # DB/NATS/Redis tests need these running
 go test -race ./...                  # includes the invariant test (~40s)
 go test -short ./...                 # skips the slow invariant test
+cd web && npm run build              # checks that the UI compiles
 ```
