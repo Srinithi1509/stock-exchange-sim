@@ -1,0 +1,366 @@
+/* style.css — the whole look: a dark trading-screen theme. */
+
+:root {
+  --bg: #0b0f14;
+  --panel: #121821;
+  --border: #1f2733;
+  --text: #e6edf3;
+  --muted: #8b97a7;
+  --green: #22c55e;
+  --red: #ef4444;
+  --accent: #3b82f6;
+  color-scheme: dark;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-size: 14px;
+}
+
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+}
+h1 {
+  font-size: 22px;
+  margin: 0;
+}
+h2 {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  margin: 0 0 10px;
+}
+a {
+  color: var(--accent);
+}
+.muted {
+  color: var(--muted);
+}
+.small {
+  font-size: 12px;
+}
+.up {
+  color: var(--green);
+}
+.down {
+  color: var(--red);
+}
+.error {
+  color: var(--red);
+  margin: 6px 0 0;
+}
+.ok {
+  color: var(--green);
+  margin: 6px 0 0;
+}
+
+button {
+  background: #1c2430;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 12px;
+  font: inherit;
+  cursor: pointer;
+}
+button:hover:not(:disabled) {
+  border-color: var(--muted);
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+button.small {
+  padding: 2px 8px;
+  font-size: 12px;
+}
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+input {
+  width: 100%;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font: inherit;
+}
+input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums; /* digits line up in columns */
+}
+th {
+  text-align: left;
+  font-weight: 500;
+  font-size: 12px;
+  color: var(--muted);
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border);
+}
+td {
+  padding: 4px 6px;
+  white-space: nowrap;
+}
+
+/* ---- Page layout: a CSS grid with named areas ---- */
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+.spacer {
+  flex: 1;
+}
+.feed-status {
+  font-size: 12px;
+  color: var(--muted);
+}
+.feed-status.live {
+  color: var(--green);
+}
+.feed-status.reconnecting {
+  color: var(--red);
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr) 320px;
+  grid-template-areas:
+    'symbols   chart    book'
+    'symbols   chart    form'
+    'portfolio orders   trades'
+    'portfolio mytrades trades';
+  gap: 10px;
+  padding: 10px;
+}
+.area-symbols {
+  grid-area: symbols;
+}
+.area-chart {
+  grid-area: chart;
+}
+.area-book {
+  grid-area: book;
+}
+.area-form {
+  grid-area: form;
+}
+.area-portfolio {
+  grid-area: portfolio;
+}
+.area-orders {
+  grid-area: orders;
+}
+.area-trades {
+  grid-area: trades;
+}
+.area-mytrades {
+  grid-area: mytrades;
+}
+
+/* Narrow screens: one column. */
+@media (max-width: 1000px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'symbols' 'chart' 'book' 'form' 'orders' 'portfolio' 'trades' 'mytrades';
+  }
+}
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px;
+  min-width: 0;
+}
+.scroll {
+  max-height: 260px;
+  overflow: auto;
+}
+
+/* ---- Login ---- */
+
+.login-page {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+.login {
+  width: 100%;
+  max-width: 380px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 24px;
+}
+
+/* ---- Symbols ---- */
+
+.symbol-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.symbol-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.symbol-list li:hover {
+  background: #18202b;
+}
+.symbol-list li.active {
+  background: #1c2533;
+  outline: 1px solid var(--accent);
+}
+.symbol-list small {
+  display: block;
+  font-size: 11px;
+}
+
+/* ---- Chart ---- */
+
+.chart-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+.chart {
+  flex: 1; /* grow to fill the panel */
+  min-height: 380px;
+}
+.chart-empty {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  right: 0;
+  text-align: center;
+}
+.price {
+  margin-left: 8px;
+  font-size: 15px;
+  color: var(--text);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+/* ---- Order book: the bar behind each row shows its quantity ---- */
+
+.book tbody tr.ask,
+.book tbody tr.bid {
+  cursor: pointer;
+}
+.book tr.ask {
+  background: linear-gradient(to left, rgba(239, 68, 68, 0.18) var(--depth), transparent var(--depth));
+}
+.book tr.bid {
+  background: linear-gradient(to left, rgba(34, 197, 94, 0.18) var(--depth), transparent var(--depth));
+}
+.book tr.spread td {
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+  padding: 6px;
+  border-block: 1px solid var(--border);
+}
+
+/* ---- Order form ---- */
+
+.order-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.order-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.order-form p {
+  margin: 0;
+}
+.toggle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.toggle .on {
+  background: #263041;
+  border-color: var(--accent);
+}
+.toggle .on.buy,
+button.submit.buy {
+  background: var(--green);
+  border-color: var(--green);
+  color: #04130a;
+}
+.toggle .on.sell,
+button.submit.sell {
+  background: var(--red);
+  border-color: var(--red);
+  color: #1a0505;
+}
+button.submit {
+  padding: 10px;
+  font-weight: 600;
+}
+
+/* ---- Portfolio ---- */
+
+.balances {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.balances div {
+  display: flex;
+  flex-direction: column;
+}
+.balances strong {
+  font-size: 18px;
+}
+
+/* ---- Order status badges ---- */
+
+.status {
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #1c2430;
+}
+.status.OPEN {
+  color: var(--accent);
+}
+.status.PARTIALLY_FILLED {
+  color: #f59e0b;
+}
+.status.FILLED {
+  color: var(--green);
+}
+.status.CANCELLED,
+.status.REJECTED {
+  color: var(--muted);
+}
